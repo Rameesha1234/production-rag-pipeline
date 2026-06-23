@@ -1,0 +1,80 @@
+version: "3.9"
+
+# Spins up the full local dev stack:
+#   Qdrant (vector DB) · Prometheus (metrics) · Grafana (dashboard)
+#
+# Usage:
+#   docker compose up -d
+#   Then run: python src/pipeline.py
+
+services:
+
+  # --------------------------------------------------------------------------
+  # Qdrant — vector database with hybrid search support
+  # --------------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.9.1
+    container_name: rag_qdrant
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------------------------
+  # Prometheus — scrapes metrics pushed by the eval suite
+  # --------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: rag_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=90d
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Pushgateway — accepts metrics pushed from eval runs (non-scrape)
+  # --------------------------------------------------------------------------
+  pushgateway:
+    image: prom/pushgateway:v1.8.0
+    container_name: rag_pushgateway
+    ports:
+      - "9091:9091"
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Grafana — pre-loaded with the RAG metrics dashboard
+  # --------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: rag_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./configs/grafana_datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:
+  prometheus_data:
+  grafana_data:
